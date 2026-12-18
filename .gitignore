@@ -1,0 +1,45 @@
+# Windhawk test installations, private backups and captures
+.work/
+tests/screenshots/
+*.whdata
+
+# Local IDE and compiler databases
+.idea/
+.vs/
+.vscode/
+.cache/
+compile_commands.json
+*.iml
+*.user
+
+# Local builds and native compiler output
+cmake-build-*/
+/build/
+/out/
+CMakeUserPresets.json
+CMakeCache.txt
+CMakeFiles/
+*.exe
+*.dll
+*.obj
+*.o
+*.lib
+*.a
+*.pdb
+*.ilk
+*.pch
+
+# Diagnostics and Windows metadata
+*.log
+*.dmp
+*.mdmp
+Thumbs.db
+Desktop.ini
+
+# Local credentials and signing keys
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.key

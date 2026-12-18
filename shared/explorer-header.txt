@@ -1,0 +1,35 @@
+﻿// ==WindhawkMod==
+// @id              win11glass-explorer
+// @name            Win11Glass Explorer
+// @description     A quiet toolbar, inline breadcrumbs, soft search field and tinted navigation sidebar
+// @version         0.3.3
+// @author          Win11Glass
+// @include         explorer.exe
+// @architecture    x86-64
+// @compilerOptions -ldwmapi -lole32 -loleaut32 -lruntimeobject -ladvapi32
+// ==/WindhawkMod==
+
+// ==WindhawkModSettings==
+/*
+- navigation: true
+  $name: Inline breadcrumbs and soft search field
+- commands: true
+  $name: Unified toolbar and grouped navigation
+- tabs: true
+  $name: Rounded tabs
+- sidebar: true
+  $name: Tinted navigation tree
+- radius: 15
+  $name: Search roundness (4-20)
+- reflection: 45
+  $name: Search and navigation contrast (0-100 percent)
+- rounded: true
+  $name: Prefer rounded DWM corners
+- mica: false
+  $name: Request the system Mica backdrop
+- darkFrame: false
+  $name: Let DWM follow Windows dark mode
+*/
+// ==/WindhawkModSettings==
+
+#define WIN11GLASS_EXPLORER 1

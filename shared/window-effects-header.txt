@@ -1,0 +1,28 @@
+﻿// ==WindhawkMod==
+// @id              win11glass-window-effects
+// @name            Win11Glass Window Effects
+// @description     Opt-in DWM frame styling for Notepad and Paint
+// @version         0.1.0
+// @author          Win11Glass
+// @include         notepad.exe
+// @include         mspaint.exe
+// @architecture    x86-64
+// @compilerOptions -ldwmapi
+// ==/WindhawkMod==
+
+// ==WindhawkModSettings==
+/*
+- notepad: true
+  $name: Style Notepad
+- paint: true
+  $name: Style Paint
+- rounded: true
+  $name: Prefer rounded DWM corners
+- mica: false
+  $name: Request the system Mica backdrop
+- darkFrame: false
+  $name: Let DWM follow Windows dark mode
+*/
+// ==/WindhawkModSettings==
+
+#define WIN11GLASS_EXPLORER 0

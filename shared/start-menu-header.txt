@@ -1,0 +1,24 @@
+﻿// ==WindhawkMod==
+// @id              win11glass-start-menu
+// @name            Win11Glass Start and Search
+// @description     High-opacity rounded backplates for Windows Start and Search
+// @version         0.1.0
+// @author          Win11Glass
+// @include         StartMenuExperienceHost.exe
+// @include         SearchHost.exe
+// @architecture    x86-64
+// @compilerOptions -lole32 -loleaut32 -lruntimeobject
+// ==/WindhawkMod==
+
+// ==WindhawkModSettings==
+/*
+- radius: 20
+  $name: Corner radius (effective pixels)
+- tint: 87
+  $name: Tint opacity (percent)
+- solid: false
+  $name: Always use opaque material
+*/
+// ==/WindhawkModSettings==
+
+#define WIN11GLASS_LAUNCHER 1

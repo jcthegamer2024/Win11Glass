@@ -1,0 +1,30 @@
+﻿// ==WindhawkMod==
+// @id              win11glass-notifications
+// @name            Win11Glass Notifications
+// @description     Rounded tinted panels for Windows notifications, calendar and quick settings
+// @version         0.2.0
+// @author          Win11Glass
+// @include         ShellExperienceHost.exe
+// @include         ShellHost.exe
+// @architecture    x86-64
+// @compilerOptions -lole32 -loleaut32 -lruntimeobject
+// ==/WindhawkMod==
+
+// ==WindhawkModSettings==
+/*
+- quickSettings: true
+  $name: Quick Settings and media panel
+- tiles: true
+  $name: Rounded Quick Settings tiles
+- notifications: false
+  $name: Also style notification centre and calendar
+- radius: 22
+  $name: Corner radius (effective pixels)
+- tint: 68
+  $name: Tint opacity (percent)
+- solid: false
+  $name: Always use opaque material
+*/
+// ==/WindhawkModSettings==
+
+#define WIN11GLASS_LAUNCHER 0
