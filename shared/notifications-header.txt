@@ -2,7 +2,7 @@
 // @id              win11glass-notifications
 // @name            Win11Glass Notifications
 // @description     Rounded tinted panels for Windows notifications, calendar and quick settings
-// @version         0.2.0
+// @version         0.3.2
 // @author          Win11Glass
 // @include         ShellExperienceHost.exe
 // @include         ShellHost.exe
@@ -20,8 +20,8 @@
   $name: Also style notification centre and calendar
 - radius: 22
   $name: Corner radius (effective pixels)
-- tint: 68
-  $name: Tint opacity (percent)
+- tint: 34
+  $name: Glass tint (25-100 percent, notification cards at least 85)
 - solid: false
   $name: Always use opaque material
 */

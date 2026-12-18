@@ -1,8 +1,8 @@
 // ==WindhawkMod==
 // @id              win11glass-start-menu
 // @name            Win11Glass Start and Search
-// @description     High-opacity rounded backplates for Windows Start and Search
-// @version         0.1.0
+// @description     Rounded blue-grey glass with a soft reflective edge for Start and optional Search
+// @version         0.3.3
 // @author          Win11Glass
 // @include         StartMenuExperienceHost.exe
 // @include         SearchHost.exe
@@ -12,12 +12,20 @@
 
 // ==WindhawkModSettings==
 /*
-- radius: 20
+- radius: 26
   $name: Corner radius (effective pixels)
-- tint: 87
-  $name: Tint opacity (percent)
+- tint: 38
+  $name: Glass tint (30-100 percent)
 - solid: false
   $name: Always use opaque material
+- reflection: true
+  $name: Soft reflective edge
+- cards: true
+  $name: Rounded category cards and pinned app highlights
+- field: true
+  $name: Glass search field inside Start
+- search: false
+  $name: Also style the separate Windows Search panel (preview)
 */
 // ==/WindhawkModSettings==
 
@@ -31,6 +39,7 @@
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.UI.Core.h>
+#include <winrt/Windows.UI.ViewManagement.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
 #include <winrt/Windows.UI.Xaml.Data.h>
 #include <winrt/Windows.UI.Xaml.Media.h>
@@ -62,7 +71,9 @@ HANDLE stopping, siteReady, worker;
 struct Settings {
     int radius, tint;
     bool solid;
-#if !WIN11GLASS_LAUNCHER
+#if WIN11GLASS_LAUNCHER
+    bool reflection, search, cards, field;
+#else
     bool quick, tiles, notifications;
 #endif
 };
@@ -72,9 +83,12 @@ Settings settings;
 void LoadSettings() {
     std::lock_guard lock(stateLock);
     settings = {std::clamp(Wh_GetIntSetting(L"radius"), 4, 32),
-                std::clamp(Wh_GetIntSetting(L"tint"), WIN11GLASS_LAUNCHER ? 75 : 45, 100),
+                std::clamp(Wh_GetIntSetting(L"tint"), WIN11GLASS_LAUNCHER ? 30 : 25, 100),
                 Wh_GetIntSetting(L"solid") != 0
-#if !WIN11GLASS_LAUNCHER
+#if WIN11GLASS_LAUNCHER
+                , Wh_GetIntSetting(L"reflection") != 0, Wh_GetIntSetting(L"search") != 0
+                , Wh_GetIntSetting(L"cards") != 0, Wh_GetIntSetting(L"field") != 0
+#else
                 , Wh_GetIntSetting(L"quickSettings") != 0, Wh_GetIntSetting(L"tiles") != 0,
                 Wh_GetIntSetting(L"notifications") != 0
 #endif
@@ -83,7 +97,9 @@ void LoadSettings() {
 
 bool FavoriteName(std::wstring_view name) {
 #if WIN11GLASS_LAUNCHER
-    return name == L"AcrylicBorder" || name == L"LayerBorder";
+    return name.empty() || name == L"AcrylicBorder" || name == L"LayerBorder" ||
+           name == L"BorderElement" || name == L"ContentBorder" || name == L"MainContent" ||
+           name == L"StartDropShadow" || name == L"RightCompanionDropShadow";
 #else
     return name == L"NotificationCenterGrid" || name == L"CalendarCenterGrid" ||
            name == L"ControlCenterRegion" || name == L"MediaTransportControlsRegion" ||
@@ -96,7 +112,18 @@ bool ExpectedContainer(FrameworkElement const& target) {
     const auto name = target.Name();
     if (!FavoriteName(name)) return false;
 #if WIN11GLASS_LAUNCHER
-    if (!target.try_as<Border>()) return false;
+    if (name == L"MainContent" ? !target.try_as<Grid>() : !target.try_as<Border>()) return false;
+    const auto root = VisualTreeHelper::GetParent(target).try_as<Grid>();
+    if (name.empty() || name == L"BorderElement") {
+        if (!root) return false;
+        const auto control = VisualTreeHelper::GetParent(root);
+        if (!control) return false;
+        if (name.empty())
+            return root.Name() == L"RootGrid" && get_class_name(control) == L"StartMenu.CategoryControl";
+        return get_class_name(control) == L"StartMenu.SearchBoxToggleButton";
+    }
+    if (name == L"ContentBorder" && !VisualTreeHelper::GetParent(target).try_as<GridViewItem>())
+        return false;
 #else
     if (name == L"ToggleButton" || name == L"SplitL2Button") {
         const auto type = get_class_name(target);
@@ -109,7 +136,14 @@ bool ExpectedContainer(FrameworkElement const& target) {
     for (int i = 0; parent && i < 12; ++i, parent = VisualTreeHelper::GetParent(parent)) {
         const auto type = get_class_name(parent);
 #if WIN11GLASS_LAUNCHER
+        if (root && type == L"StartMenu.StartBlendedFlexFrame") {
+            if (name == L"MainContent")
+                return root.Name() == L"MainMenu" || root.Name() == L"CompanionRoot";
+            if (name == L"StartDropShadow") return root.Name() == L"AnimationRoot";
+            if (name == L"RightCompanionDropShadow") return root.Name() == L"RightCompanionContainerGrid";
+        }
         if (name == L"LayerBorder" && type == L"Cortana.UI.Views.TaskbarSearchPage") return true;
+        if (name == L"ContentBorder" && type == L"StartDocked.PinnedList") return true;
         if (name == L"AcrylicBorder" &&
             (type == L"StartMenu.StartBlendedFlexFrame" || type == L"StartDocked.LauncherFrame")) return true;
 #else
@@ -124,18 +158,25 @@ bool ExpectedContainer(FrameworkElement const& target) {
 }
 
 Brush Material(bool dark, Settings options) {
-    const Color tint = dark ? Color{255, 32, 39, 50} : Color{255, 235, 241, 249};
+    const Color tint = dark ? Color{255, 19, 39, 52} : Color{255, 229, 242, 250};
+    const Color fallback = dark ? Color{255, 32, 39, 50} : Color{255, 235, 241, 249};
     if (!options.solid) {
         try {
+            if (!ViewManagement::UISettings().AdvancedEffectsEnabled())
+                return SolidColorBrush(fallback);
+            // These shell windows already feed the desktop to Backdrop.
+            // Lower tint, keeping full brush coverage to blur fine detail.
             AcrylicBrush acrylic;
             acrylic.BackgroundSource(AcrylicBackgroundSource::Backdrop);
             acrylic.TintColor(tint);
-            acrylic.FallbackColor(tint);
-            acrylic.TintOpacity(options.tint / 100.0);
+            acrylic.FallbackColor(fallback);
+            const double amount = options.tint / 100.0;
+            acrylic.TintOpacity(amount);
+            acrylic.TintLuminosityOpacity((dark ? 0.22 : 0.40) + amount * 0.44);
             return acrylic;
         } catch (const hresult_error&) {}
     }
-    return SolidColorBrush(tint);
+    return SolidColorBrush(fallback);
 }
 
 struct Property {
@@ -183,7 +224,6 @@ struct Surface : std::enable_shared_from_this<Surface> {
         thickness.Restore(owner);
     }
 
-#if !WIN11GLASS_LAUNCHER
     static LinearGradientBrush Edge(bool dark) {
         LinearGradientBrush brush;
         brush.StartPoint({0, 0});
@@ -201,6 +241,7 @@ struct Surface : std::enable_shared_from_this<Surface> {
         return brush;
     }
 
+#if !WIN11GLASS_LAUNCHER
     void StyleQuick(FrameworkElement const& owner, Settings options) {
         if (!options.quick) return;
         const bool dark = owner.ActualTheme() == ElementTheme::Dark;
@@ -226,6 +267,7 @@ struct Surface : std::enable_shared_from_this<Surface> {
                 dark ? Color{62, 12, 20, 33} : Color{65, 214, 229, 245}));
             corners.Set(owner, Grid::CornerRadiusProperty(), box_value(CornerRadius{0,0,radius,radius}));
         } else if (name == L"L1Grid") {
+            background.Set(owner, Panel::BackgroundProperty(), SolidColorBrush(Color{0,0,0,0}));
             corners.Set(owner, Grid::CornerRadiusProperty(), box_value(CornerRadius{radius,radius,radius,radius}));
         } else {
             background.Set(owner, Panel::BackgroundProperty(), Material(dark, options));
@@ -250,7 +292,38 @@ struct Surface : std::enable_shared_from_this<Surface> {
             std::lock_guard lock(stateLock);
             options = settings;
         }
-#if !WIN11GLASS_LAUNCHER
+#if WIN11GLASS_LAUNCHER
+        if (owner.Name() == L"LayerBorder" && !options.search) return;
+        const bool inner = owner.Name() == L"MainContent";
+        if (inner || owner.Name() == L"StartDropShadow" || owner.Name() == L"RightCompanionDropShadow") {
+            // The content grid sits one effective pixel inside the glass on all sides.
+            const double r = options.radius - (inner ? 1 : 0);
+            corners.Set(owner, corners.id, box_value(CornerRadius{r,r,r,r}));
+            Wh_Log(L"Start %s radius %.0f applied=%d", owner.Name().c_str(), r, corners.owns);
+            return;
+        }
+        const bool field = owner.Name() == L"BorderElement";
+        const bool highlight = owner.Name() == L"ContentBorder";
+        if (field || highlight || owner.Name().empty()) {
+            if (field ? !options.field : !options.cards) return;
+            const double r = field ? 16.0 : std::min(highlight ? 13.0 : 20.0, options.radius * 0.72);
+            corners.Set(owner, Border::CornerRadiusProperty(), box_value(CornerRadius{r,r,r,r}));
+            // Keep native visual-state fills for hover, keyboard focus and press.
+            if (!highlight && corners.owns) {
+                const bool dark = owner.ActualTheme() == ElementTheme::Dark;
+                if (field)
+                    background.Set(owner, Border::BackgroundProperty(), SolidColorBrush(
+                        dark ? Color{31, 215, 232, 255} : Color{158, 255, 255, 255}));
+                if (options.reflection) {
+                    auto edge = Edge(dark);
+                    edge.Opacity(field ? 0.78 : 0.52);
+                    rim.Set(owner, Border::BorderBrushProperty(), edge);
+                }
+            }
+            Wh_Log(L"Start %s corners=%d", field ? L"field" : highlight ? L"pin" : L"category", corners.owns);
+            return;
+        }
+#else
         if (owner.Name() != L"NotificationCenterGrid" && owner.Name() != L"CalendarCenterGrid") {
             StyleQuick(owner, options);
             return;
@@ -277,6 +350,13 @@ struct Surface : std::enable_shared_from_this<Surface> {
                 corners.owns = true;
             }
         }
+#if WIN11GLASS_LAUNCHER
+        if (background.owns && corners.owns && options.reflection) {
+            rim.Set(owner, Border::BorderBrushProperty(), Edge(owner.ActualTheme() == ElementTheme::Dark));
+            if (rim.owns)
+                thickness.Set(owner, Border::BorderThicknessProperty(), box_value(Thickness{1,1,1,1}));
+        }
+#endif
         if (background.owns) Wh_Log(L"Styled native panel %s", owner.Name().c_str());
     }
 
@@ -311,7 +391,14 @@ struct Observer : implements<Observer, IVisualTreeServiceCallback2> {
 
     HRESULT STDMETHODCALLTYPE OnVisualTreeChange(ParentChildRelation, VisualElement element,
                                                 VisualMutationType mutation) noexcept override try {
-        if (!active || mutation != Add || !element.Name || !FavoriteName(element.Name)) return S_OK;
+        if (!active || mutation != Add) return S_OK;
+#if WIN11GLASS_LAUNCHER
+        if (!element.Type) return S_OK;
+        if (std::wstring_view(element.Type) != L"Windows.UI.Xaml.Controls.Border" &&
+            !(element.Name && std::wstring_view(element.Name) == L"MainContent" &&
+              std::wstring_view(element.Type) == L"Windows.UI.Xaml.Controls.Grid")) return S_OK;
+#endif
+        if (!FavoriteName(element.Name ? element.Name : L"")) return S_OK;
         Windows::Foundation::IInspectable object;
         check_hresult(diagnostics->GetIInspectableFromHandle(element.Handle,
                         reinterpret_cast<::IInspectable**>(put_abi(object))));

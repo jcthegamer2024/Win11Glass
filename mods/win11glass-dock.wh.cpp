@@ -1,8 +1,8 @@
 // ==WindhawkMod==
 // @id              win11glass-dock
 // @name            Win11Glass Dock
-// @description     Rounded glass surfaces for the native Windows taskbar and tray
-// @version         0.3.1
+// @description     Rounded glass for the taskbar, tray and shared Windows hardware HUD
+// @version         0.4.4
 // @author          Win11Glass
 // @include         explorer.exe
 // @architecture    x86-64
@@ -23,6 +23,10 @@
   $name: Edge highlight (percent)
 - tray: true
   $name: Style the system tray
+- hardwareHud: true
+  $name: Glass hardware HUD (volume, brightness and other indicators)
+- hudTint: 34
+  $name: Hardware HUD glass tint (25-100 percent)
 - music: true
   $name: Show music player
 - hideIdle: false
@@ -39,6 +43,8 @@
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.UI.Core.h>
+#include <winrt/Windows.UI.Composition.h>
+#include <winrt/Windows.UI.Xaml.Hosting.h>
 #include <winrt/Windows.Media.Control.h>
 #include <winrt/Windows.Storage.Streams.h>
 #include <winrt/Windows.UI.Xaml.Media.Imaging.h>
@@ -48,6 +54,7 @@
 #include <winrt/Windows.UI.ViewManagement.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
 #include <winrt/Windows.UI.Xaml.Controls.Primitives.h>
+#include <winrt/Windows.UI.Xaml.Data.h>
 #include <winrt/Windows.UI.Xaml.Media.h>
 
 #include <algorithm>
@@ -76,7 +83,8 @@ HANDLE worker;
 
 struct Settings {
     int material, tint, radius, inset, rim;
-    bool tray, solid, music, hideIdle;
+    bool tray, solid, music, hideIdle, hardwareHud;
+    int hudTint;
 };
 
 std::mutex stateLock;
@@ -115,6 +123,27 @@ Brush Glass(bool dark, bool tray, Settings options) {
     } catch (const hresult_error&) {
         return SolidColorBrush(fallback);
     }
+}
+
+// Keep in sync with Material in shared/shell-panels.inc. This island uses
+// the Quick Settings backdrop treatment independently of taskbar tint.
+Brush HudMaterial(bool dark, Settings options) {
+    const Color fallback = dark ? Color{255, 32, 39, 50} : Color{255, 235, 241, 249};
+    if (!options.solid) try {
+        if (ViewManagement::UISettings().AdvancedEffectsEnabled()) {
+            AcrylicBrush brush;
+            brush.BackgroundSource(AcrylicBackgroundSource::Backdrop);
+            brush.TintColor(dark ? Color{255, 19, 39, 52} : Color{255, 229, 242, 250});
+            brush.FallbackColor(fallback);
+            const double amount = options.hudTint / 100.0;
+            brush.TintOpacity(amount);
+            brush.TintLuminosityOpacity((dark ? 0.22 : 0.40) + amount * 0.44);
+            return brush;
+        }
+    } catch (const hresult_error&) {
+        Wh_Log(L"HUD acrylic unavailable, using solid tint");
+    }
+    return SolidColorBrush(fallback);
 }
 
 Brush Reflection(bool dark, int intensity, bool rim) {
@@ -383,6 +412,116 @@ Border PlayerBubble(Track const& song, Settings options, bool dark, double width
     return shell;
 }
 
+// The unnamed wrapper includes transparent space for the native shadow.
+// Paint only ConfirmatorMainGrid, shared across indicators in this island.
+Grid HardwareFrame(Panel const& slot) {
+    if (!slot.try_as<Grid>()) return nullptr;
+    auto frame = VisualTreeHelper::GetParent(slot).try_as<Grid>();
+    if (!frame || !frame.Name().empty()) return nullptr;
+    auto canvas = VisualTreeHelper::GetParent(frame).try_as<Canvas>();
+    if (!canvas || canvas.Name() != L"ConfirmatorFrameCanvas") return nullptr;
+    auto host = VisualTreeHelper::GetParent(canvas);
+    if (!host || get_class_name(host) != L"HWConfirmatorUI.ConfirmatorHostControl") return nullptr;
+    return slot.as<Grid>();
+}
+
+struct HudStyle {
+    using Value = Windows::Foundation::IInspectable;
+    struct Edit { DependencyProperty key; Value before, applied; };
+    std::vector<Edit> edits;
+
+    void Restore(Panel const& owner) noexcept {
+        for (auto& edit : edits) try {
+            auto value = owner.ReadLocalValue(edit.key);
+            bool ours = value == edit.applied;
+            if (auto r = edit.applied.try_as<IReference<CornerRadius>>())
+                ours = value && unbox_value_or<CornerRadius>(value, {}) == r.Value();
+            if (auto t = edit.applied.try_as<IReference<Thickness>>())
+                ours = value && unbox_value_or<Thickness>(value, {}) == t.Value();
+            if (!ours) continue;
+            if (edit.before == DependencyProperty::UnsetValue()) owner.ClearValue(edit.key);
+            else owner.SetValue(edit.key, edit.before);
+        } catch (...) { Wh_Log(L"Hardware HUD property unavailable during restore"); }
+        edits.clear();
+    }
+
+    void Apply(Panel const& owner, Settings options) {
+        Restore(owner);
+        if (!options.hardwareHud || HighContrast()) return;
+        auto set = [&](DependencyProperty key, Value value) {
+            if (owner.GetBindingExpression(key)) return false;
+            auto before = owner.ReadLocalValue(key);
+            if (before && before != DependencyProperty::UnsetValue() &&
+                !before.try_as<Brush>() && !before.try_as<IReference<CornerRadius>>() &&
+                !before.try_as<IReference<Thickness>>()) return false;
+            edits.push_back({key, before, value});
+            owner.SetValue(key, value);
+            return true;
+        };
+        const bool dark = owner.ActualTheme() == ElementTheme::Dark;
+        const double r = options.radius;
+        if (!set(Panel::BackgroundProperty(), HudMaterial(dark, options))) {
+            Wh_Log(L"Keeping bound hardware HUD background");
+            return;
+        }
+        set(Grid::CornerRadiusProperty(), box_value(CornerRadius{r,r,r,r}));
+        if (set(Grid::BorderBrushProperty(), Reflection(dark, options.rim, true)))
+            set(Grid::BorderThicknessProperty(), box_value(Thickness{1,1,1,1}));
+        Wh_Log(L"Styled shared hardware HUD (%u properties)", unsigned(edits.size()));
+    }
+};
+
+// Only clip the native state fill. Clipping a button or its repeater would
+// also trim badges, keyboard focus, running dots and drag visuals.
+struct Highlight {
+    weak_ref<FrameworkElement> target;
+    Windows::UI::Composition::RectangleClip clip{nullptr};
+    Rect last{};
+    float lastLeft{}, lastRight{};
+
+    void Clear() noexcept {
+        if (!clip) return;
+        try {
+            if (auto item = target.get()) {
+                auto visual = Hosting::ElementCompositionPreview::GetElementVisual(item);
+                if (visual.Clip() == clip) visual.Clip(nullptr);
+            }
+        } catch (...) {}
+        clip = nullptr;
+    }
+
+    void Fit(Panel const& owner, Rect bounds, float radius) noexcept try {
+        const auto item = target.get();
+        if (!item) return;
+        const float w = float(item.ActualWidth()), h = float(item.ActualHeight());
+        if (w < 1 || h < 1) return Clear();
+        const auto pos = item.TransformToVisual(owner).TransformPoint({0,0});
+        const float left = std::max(0.f, bounds.X - pos.X);
+        const float top = std::max(0.f, bounds.Y - pos.Y);
+        const float right = std::min(w, bounds.X + bounds.Width - pos.X);
+        const float bottom = std::min(h, bounds.Y + bounds.Height - pos.Y);
+        if (!(right > left && bottom > top && std::isfinite(pos.X) && std::isfinite(pos.Y))) return Clear();
+        const Rect local{left,top,right-left,bottom-top};
+        const float maxR = std::min(local.Width,local.Height) / 2;
+        const float a = std::clamp(radius - (pos.X + left - bounds.X),0.f,maxR);
+        const float b = std::clamp(radius - (bounds.X + bounds.Width - pos.X - right),0.f,maxR);
+        if (clip && local == last && lastLeft == a && lastRight == b) return;
+        if (a == 0 && b == 0 && left == 0 && right == w && top == 0 && bottom == h) return Clear();
+        auto visual = Hosting::ElementCompositionPreview::GetElementVisual(item);
+        auto existing = visual.Clip();
+        if (existing && existing != clip) return;
+        Windows::Foundation::Numerics::float2 l{a,a}, r{b,b};
+        auto next = visual.Compositor().CreateRectangleClip(left, top, right, bottom, l,r,r,l);
+        visual.Clip(next);
+        if (!clip) Wh_Log(L"Clipped %s %.0fx%.0f at %.1f,%.1f to %.1f,%.1f-%.1f,%.1f radii %.1f/%.1f",
+                          item.Name().c_str(),w,h,pos.X,pos.Y,left,top,right,bottom,a,b);
+        clip = next;
+        last = local;
+        lastLeft = a;
+        lastRight = b;
+    } catch (...) { Clear(); }
+};
+
 constexpr double edgeGap = 10;
 struct Surface : std::enable_shared_from_this<Surface> {
     weak_ref<Panel> panel;
@@ -395,6 +534,10 @@ struct Surface : std::enable_shared_from_this<Surface> {
     event_token layout{};
     event_token theme{};
     NativeBackground fill;
+    std::optional<HudStyle> hud;
+    std::vector<Highlight> highlights;
+    Rect interior{};
+    float innerRadius{};
     bool tray{};
     std::optional<Thickness> trayMargin;
     bool marginWasUnset{};
@@ -457,6 +600,8 @@ struct Surface : std::enable_shared_from_this<Surface> {
     }
 
     void Restore(Panel const& owner) {
+        if (hud) return hud->Restore(owner);
+        for (auto& highlight : highlights) highlight.Clear();
         if (trayMargin) {
             auto expected = *trayMargin;
             expected.Right += edgeGap;
@@ -488,6 +633,14 @@ struct Surface : std::enable_shared_from_this<Surface> {
         updating = true;
         struct Reset { bool& value; ~Reset() { value = false; } } reset{updating};
         Settings options;
+        if (hud) {
+            {
+                std::lock_guard lock(stateLock);
+                options = settings;
+            }
+            hud->Apply(owner, options);
+            return;
+        }
         unsigned generation;
         {
             std::lock_guard lock(stateLock);
@@ -589,6 +742,10 @@ struct Surface : std::enable_shared_from_this<Surface> {
             Canvas::SetTop(border, top);
         }
         fill.Hide(background);
+        interior = {float(left + 1), float(top + 1), float(right - left - 2), float(height - 2)};
+        innerRadius = float(radius - 1);
+        std::erase_if(highlights, [](auto const& h) { return !h.target.get(); });
+        for (auto& highlight : highlights) highlight.Fit(owner, interior, innerRadius);
         if (!tray) {
             try { UpdatePlayer(owner, options, left, height, dark, restyle); }
             catch (...) { RemovePlayer(owner); }
@@ -606,7 +763,7 @@ struct Surface : std::enable_shared_from_this<Surface> {
 
     void Start(Panel const& owner) {
         const auto weak = weak_from_this();
-        layout = owner.LayoutUpdated([weak](auto const&, auto const&) {
+        if (!hud) layout = owner.LayoutUpdated([weak](auto const&, auto const&) {
             if (const auto surface = weak.lock()) surface->Refresh();
         });
         theme = owner.ActualThemeChanged([weak](auto const&, auto const&) {
@@ -629,23 +786,72 @@ std::vector<std::shared_ptr<Surface>> surfaces;
 struct Observer : implements<Observer, IVisualTreeServiceCallback2> {
     com_ptr<IXamlDiagnostics> diagnostics;
     com_ptr<IVisualTreeService> service;
+    struct Pending {
+        CoreDispatcher dispatcher;
+        weak_ref<Panel> owner;
+        weak_ref<FrameworkElement> fill;
+    };
+    std::vector<Pending> pending;
+
+    void TrackFill(FrameworkElement const& item) {
+        if (!item) return;
+        auto parent = VisualTreeHelper::GetParent(item);
+        bool app = false, tray = false;
+        for (int i = 0; parent && i < 18; ++i, parent = VisualTreeHelper::GetParent(parent)) {
+            const auto type = get_class_name(parent);
+            if (type == L"Taskbar.TaskListButton" || type == L"Taskbar.ExperienceToggleButton" ||
+                type == L"Taskbar.OverflowToggleButton") app = true;
+            if (std::wstring_view(type).starts_with(L"SystemTray.")) tray = true;
+            auto owner = parent.try_as<Panel>();
+            if (!owner || !((app && owner.Name() == L"RootGrid") ||
+                            (tray && owner.Name() == L"SystemTrayFrameGrid"))) continue;
+            auto frame = VisualTreeHelper::GetParent(owner);
+            if (!frame || get_class_name(frame) != (app ? L"Taskbar.TaskbarFrame" : L"SystemTray.SystemTrayFrame"))
+                continue;
+            std::shared_ptr<Surface> match;
+            {
+                std::lock_guard lock(stateLock);
+                if (!active) return;
+                for (auto const& s : surfaces)
+                    if (s->dispatcher.HasThreadAccess() && s->panel.get() == owner) { match = s; break; }
+                if (!match) pending.push_back({item.Dispatcher(), make_weak(owner), make_weak(item)});
+            }
+            if (match) {
+                for (const auto& h : match->highlights) if (h.target.get() == item) return;
+                match->highlights.push_back({make_weak(item)});
+                if (match->styled) match->highlights.back().Fit(owner, match->interior, match->innerRadius);
+            }
+            return;
+        }
+    }
 
     HRESULT STDMETHODCALLTYPE OnVisualTreeChange(ParentChildRelation, VisualElement element,
                                                 VisualMutationType mutation) noexcept override try {
         if (!active || mutation != Add || !element.Name) return S_OK;
         std::wstring_view name(element.Name);
-        if (name != L"RootGrid" && name != L"SystemTrayFrameGrid") return S_OK;
+        const bool hardware = name == L"ConfirmatorMainGrid";
+        const bool fill = name == L"BackgroundElement" || name == L"BackgroundBorder";
+        if (!fill && !hardware && name != L"RootGrid" && name != L"SystemTrayFrameGrid") return S_OK;
         Windows::Foundation::IInspectable object;
         check_hresult(diagnostics->GetIInspectableFromHandle(element.Handle,
                         reinterpret_cast<::IInspectable**>(put_abi(object))));
-        const auto panel = object.try_as<Panel>();
-        if (!panel || panel.Name() != name) return S_OK;
-        const bool tray = name == L"SystemTrayFrameGrid";
-        const auto parent = VisualTreeHelper::GetParent(panel);
-        if (!parent || get_class_name(parent) != (tray ? L"SystemTray.SystemTrayFrame" : L"Taskbar.TaskbarFrame")) {
+        if (fill) {
+            TrackFill(object.try_as<FrameworkElement>());
             return S_OK;
         }
+        auto panel = object.try_as<Panel>();
+        if (!panel || panel.Name() != name) return S_OK;
+        const bool tray = name == L"SystemTrayFrameGrid";
+        if (hardware) {
+            panel = HardwareFrame(panel);
+            if (!panel) return S_OK;
+        } else {
+            const auto parent = VisualTreeHelper::GetParent(panel);
+            if (!parent || get_class_name(parent) != (tray ? L"SystemTray.SystemTrayFrame" : L"Taskbar.TaskbarFrame"))
+                return S_OK;
+        }
         auto surface = std::make_shared<Surface>();
+        if (hardware) surface->hud.emplace();
         surface->panel = make_weak(panel);
         surface->dispatcher = panel.Dispatcher();
         surface->tray = tray;
@@ -655,6 +861,13 @@ struct Observer : implements<Observer, IVisualTreeServiceCallback2> {
             for (const auto& other : surfaces) {
                 if (other->dispatcher.HasThreadAccess() && other->panel.get() == panel) return S_OK;
             }
+            std::erase_if(pending, [&](auto const& p) {
+                if (!p.dispatcher.HasThreadAccess()) return false;
+                if (!p.owner.get() || !p.fill.get()) return true;
+                if (p.owner.get() != panel) return false;
+                surface->highlights.push_back({p.fill});
+                return true;
+            });
             surfaces.push_back(surface);
         }
         surface->Start(panel);
@@ -712,7 +925,7 @@ void PublishTrack(Track song) {
         current = surfaces;
     }
     for (const auto& surface : current) {
-        if (surface->tray) continue;
+        if (surface->tray || surface->hud) continue;
         try {
             surface->dispatcher.RunAsync(CoreDispatcherPriority::Normal, [surface] {
                 if (active) surface->Refresh();
@@ -921,7 +1134,8 @@ void LoadSettings() {
                 std::clamp(Wh_GetIntSetting(L"inset"), 0, 12),
                 std::clamp(Wh_GetIntSetting(L"rim"), 0, 100),
                 Wh_GetIntSetting(L"tray") != 0, Wh_GetIntSetting(L"solid") != 0,
-                Wh_GetIntSetting(L"music") != 0, Wh_GetIntSetting(L"hideIdle") != 0};
+                Wh_GetIntSetting(L"music") != 0, Wh_GetIntSetting(L"hideIdle") != 0,
+                Wh_GetIntSetting(L"hardwareHud") != 0, std::clamp(Wh_GetIntSetting(L"hudTint"), 25, 100)};
     ++settingsRevision;
 }
 }  // namespace

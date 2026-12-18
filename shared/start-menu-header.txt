@@ -1,8 +1,8 @@
 ﻿// ==WindhawkMod==
 // @id              win11glass-start-menu
 // @name            Win11Glass Start and Search
-// @description     High-opacity rounded backplates for Windows Start and Search
-// @version         0.1.0
+// @description     Rounded blue-grey glass with a soft reflective edge for Start and optional Search
+// @version         0.3.3
 // @author          Win11Glass
 // @include         StartMenuExperienceHost.exe
 // @include         SearchHost.exe
@@ -12,12 +12,20 @@
 
 // ==WindhawkModSettings==
 /*
-- radius: 20
+- radius: 26
   $name: Corner radius (effective pixels)
-- tint: 87
-  $name: Tint opacity (percent)
+- tint: 38
+  $name: Glass tint (30-100 percent)
 - solid: false
   $name: Always use opaque material
+- reflection: true
+  $name: Soft reflective edge
+- cards: true
+  $name: Rounded category cards and pinned app highlights
+- field: true
+  $name: Glass search field inside Start
+- search: false
+  $name: Also style the separate Windows Search panel (preview)
 */
 // ==/WindhawkModSettings==
 

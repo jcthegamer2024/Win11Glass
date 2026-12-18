@@ -36,8 +36,11 @@ $components = @(foreach ($name in $chosen) {
     $file = Join-Path $project "mods\$($names[$name]).wh.cpp"
     if (Test-Path -LiteralPath $file -PathType Leaf) {
         [pscustomobject]@{ Name = $name; Id = "local@$($names[$name])"; File = $file }
-    } elseif ($Module -ne 'All') {
-        throw "$name has no distributable source yet."
+    } elseif ($Action -in 'Install','Build','Update','IDE') {
+        throw "Missing module source $file"
+    } else {
+        # Recovery must work even if the source files are missing.
+        [pscustomobject]@{ Name = $name; Id = "local@$($names[$name])"; File = $file }
     }
 })
 if (!$components.Count) { throw 'No sources selected.' }
@@ -113,6 +116,13 @@ if ($Action -eq 'Build') {
     foreach ($item in $components) {
         Invoke-Windhawk mod install $item.Id --disabled --strict --file $item.File
     }
+    $built = @(Read-Mods)
+    foreach ($item in $components) {
+        $match = @($built | Where-Object { $_.id -eq $item.Id })
+        if ($match.Count -ne 1 -or $match[0].enabled -or !$match[0].config.disabled) {
+            throw "Unexpected build state for $($item.Id)"
+        }
+    }
     Write-Host "Isolated build $root"
     return
 }
@@ -142,6 +152,15 @@ switch ($Action) {
         if (!$existing.Count) { throw 'No selected modules are installed.' }
         Export-Mods @($existing.Id)
         foreach ($item in $components | Where-Object { $_.Id -in $existing.Id }) {
+            if ($item.Id -in @($existing | Where-Object enabled | ForEach-Object id)) {
+                Invoke-Windhawk mod disable $item.Id
+                if ($item.Name -eq 'Dock') {
+                    Start-Sleep -Seconds 6
+                    if (@(Get-Process explorer -ErrorAction SilentlyContinue | Where-Object Responding).Count -eq 0) {
+                        throw 'Explorer unavailable after disabling Dock. Check docs/recovery.md before continuing.'
+                    }
+                }
+            }
             Invoke-Windhawk mod install $item.Id --disabled --strict --file $item.File
         }
         Write-Host 'Updated modules are disabled. Run Enable after reviewing conflicts.'
